@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Add two numbers</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { max-width: 28rem; margin: 4rem auto; padding: 0 1rem; }
+    form { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+    input { width: 7rem; padding: .5rem; font-size: 1rem; }
+    button { padding: .5rem 1rem; font-size: 1rem; cursor: pointer; }
+    output { display: block; margin-top: 1.5rem; font-size: 1.5rem; min-height: 2rem; }
+    output.error { color: #c62828; font-size: 1rem; }
+  </style>
+</head>
+<body>
+  <h1>Add two numbers</h1>
+  <form id="add-form">
+    <input id="a" name="a" type="number" step="1" required aria-label="First number">
+    <span>+</span>
+    <input id="b" name="b" type="number" step="1" required aria-label="Second number">
+    <button type="submit">=</button>
+  </form>
+  <output id="result" aria-live="polite"></output>
+
+  <script>
+    const form = document.getElementById("add-form");
+    const result = document.getElementById("result");
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const params = new URLSearchParams(new FormData(form));
+      result.className = "";
+      result.textContent = "…";
+      try {
+        const res = await fetch(`/api/add?${params}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        result.textContent = data.result;
+      } catch (err) {
+        result.className = "error";
+        result.textContent = err.message;
+      }
+    });
+  </script>
+</body>
+</html>
