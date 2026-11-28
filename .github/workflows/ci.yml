@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or PR cancels the run still in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Function tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  ui:
+    name: UI tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      - run: npm run test:ui
+      - name: Upload Playwright report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 14
+
+  docker:
+    name: Docker build and run
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and start the container, wait until healthy
+        run: docker compose up -d --build --wait --wait-timeout 90
+
+      - name: Check the page and API inside the container
+        run: |
+          set -eu
+          fail() { echo "::error::$1"; exit 1; }
+
+          page=$(curl -fsS http://localhost:3000/)
+          echo "$page" | grep -q '<title>Add two numbers</title>' || fail "page title not found"
+
+          sum=$(curl -fsS 'http://localhost:3000/api/add?a=12&b=-5')
+          [ "$sum" = '{"result":7}' ] || fail "expected {\"result\":7}, got $sum"
+
+          code=$(curl -s -o /dev/null -w '%{http_code}' 'http://localhost:3000/api/add?a=1.5&b=2')
+          [ "$code" = 400 ] || fail "expected 400 for a decimal, got $code"
+
+          user=$(docker compose exec -T app whoami)
+          [ "$user" = node ] || fail "container runs as '$user', expected 'node'"
+
+          echo "All container checks passed"
+
+      - name: Check the container stops cleanly
+        run: |
+          set -eu
+          start=$(date +%s)
+          docker compose stop
+          took=$(( $(date +%s) - start ))
+          echo "Stop took ${took}s"
+          [ "$took" -lt 5 ] || { echo "::error::stop took ${took}s; SIGTERM is probably not handled"; exit 1; }
+          docker compose logs app | grep -q "SIGTERM received" || { echo "::error::no clean-shutdown log line"; exit 1; }
+
+      - name: Show container logs
+        if: ${{ always() }}
+        run: docker compose logs app
+
+      - name: Remove the container
+        if: ${{ always() }}
+        run: docker compose down
